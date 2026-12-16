@@ -111,11 +111,8 @@ export function createQueryParam<T>(
 export const createQueryParamFromPreset = <T>(
   config: QueryParamsFieldModelPresetConfig<DefinePresetByType<T>, T>,
 ): QueryParam<T> => {
-  const { serialize, deserialize } = queryParamPresets[config.preset]!;
-
   return new QueryParam<any>({
     ...config,
-    serialize,
-    deserialize,
+    ...queryParamPresets[config.preset],
   });
 };

@@ -14,12 +14,12 @@ export class QueryParams<TData = ParsedSearchString>
   /**
    * @deprecated not needed
    */
-  protected abortController: AbortController;
-  private history: History;
+  protected abortController = new AbortController();
+  private declare history: History;
 
-  protected parser: typeof parseSearchString<TData>;
-  protected builder: typeof buildSearchString;
-  private createUrlPathCache?: [
+  protected declare parser: typeof parseSearchString<TData>;
+  protected declare builder: typeof buildSearchString;
+  #createUrlPathCache?: [
     path: string,
     hash: string,
     pathname: string,
@@ -28,7 +28,7 @@ export class QueryParams<TData = ParsedSearchString>
 
   constructor(protected options: QueryParamsOptions<TData>) {
     this.history = options.history;
-    this.abortController = new AbortController();
+
     this.parser = options.parser || parseSearchString;
     this.builder = options.builder || buildSearchString;
 
@@ -46,11 +46,7 @@ export class QueryParams<TData = ParsedSearchString>
   }
 
   protected navigate(url: string, replace?: boolean) {
-    if (replace) {
-      this.history.replace(url);
-    } else {
-      this.history.push(url);
-    }
+    this.history[replace ? 'replace' : 'push'](url);
   }
 
   /**
@@ -82,14 +78,11 @@ export class QueryParams<TData = ParsedSearchString>
       return path;
     }
 
-    if (!path.includes('?') && !path.includes('#')) {
-      return `${path}${this.toString(data)}`;
-    }
+    let cachedPath = this.#createUrlPathCache;
 
-    let cachedPath = this.createUrlPathCache;
-
-    if (!cachedPath || cachedPath[0] !== path) {
+    if (cachedPath?.[0] !== path) {
       const { pathname = '', search, hash = '' } = parsePath(path);
+      if (!search && !hash) return path + this.toString(data);
       cachedPath = [
         path,
         hash,
@@ -98,7 +91,7 @@ export class QueryParams<TData = ParsedSearchString>
       ];
 
       if (this.parser === parseSearchString && !this.options.parseOptions) {
-        this.createUrlPathCache = cachedPath;
+        this.#createUrlPathCache = cachedPath;
       }
     }
 
@@ -119,9 +112,7 @@ export class QueryParams<TData = ParsedSearchString>
    * [**Documentation**](https://js2me.github.io/mobx-location-history/utilities/QueryParams#setdata-replace)
    */
   set(data: Record<string, any>, replace?: boolean) {
-    const nextUrl = this.createUrl(data);
-
-    this.navigate(nextUrl, replace);
+    this.navigate(this.createUrl(data), replace);
   }
 
   /**
@@ -135,21 +126,15 @@ export class QueryParams<TData = ParsedSearchString>
     data: Record<string, any>,
     replaceOrOptions?: boolean | QueryParamsUpdateOptions,
   ) {
-    const replace =
+    const { replace, delete: deleteKeys = [] } =
       typeof replaceOrOptions === 'object'
-        ? replaceOrOptions.replace
-        : replaceOrOptions;
-    const deleteKeys =
-      typeof replaceOrOptions === 'object'
-        ? replaceOrOptions.delete
-        : undefined;
+        ? replaceOrOptions
+        : { replace: replaceOrOptions };
 
     const currentData = { ...(this.data as Record<string, any>) };
 
-    if (deleteKeys) {
-      for (const key of deleteKeys) {
-        delete currentData[key];
-      }
+    for (const key of deleteKeys) {
+      delete currentData[key];
     }
 
     this.set(
@@ -167,13 +152,7 @@ export class QueryParams<TData = ParsedSearchString>
    * [**Documentation**](https://js2me.github.io/mobx-location-history/utilities/QueryParams#deletekeys-replace)
    */
   delete(keys: string[], replace?: boolean) {
-    const data = { ...(this.data as Record<string, any>) };
-
-    for (const key of keys) {
-      delete data[key];
-    }
-
-    this.set(data, replace);
+    this.update({}, { delete: keys, replace });
   }
 
   /**
