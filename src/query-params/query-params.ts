@@ -8,6 +8,14 @@ import type {
 } from './query-params.types.js';
 import { buildSearchString, parseSearchString } from './utils/index.js';
 
+const withoutKeys = (data: unknown, keys: string[] = []) => {
+  const result = { ...(data as Record<string, unknown>) };
+  for (const key of keys) {
+    delete result[key];
+  }
+  return result;
+};
+
 export class QueryParams<TData = ParsedSearchString>
   implements IQueryParams<TData>
 {
@@ -126,24 +134,12 @@ export class QueryParams<TData = ParsedSearchString>
     data: Record<string, any>,
     replaceOrOptions?: boolean | QueryParamsUpdateOptions,
   ) {
-    const { replace, delete: deleteKeys = [] } =
+    const { replace, delete: deleteKeys } =
       typeof replaceOrOptions === 'object'
         ? replaceOrOptions
         : { replace: replaceOrOptions };
 
-    const currentData = { ...(this.data as Record<string, any>) };
-
-    for (const key of deleteKeys) {
-      delete currentData[key];
-    }
-
-    this.set(
-      {
-        ...currentData,
-        ...data,
-      },
-      replace,
-    );
+    this.set({ ...withoutKeys(this.data, deleteKeys), ...data }, replace);
   }
 
   /**
@@ -152,7 +148,7 @@ export class QueryParams<TData = ParsedSearchString>
    * [**Documentation**](https://js2me.github.io/mobx-location-history/utilities/QueryParams#deletekeys-replace)
    */
   delete(keys: string[], replace?: boolean) {
-    this.update({}, { delete: keys, replace });
+    this.set(withoutKeys(this.data, keys), replace);
   }
 
   /**
