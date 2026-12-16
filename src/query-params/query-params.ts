@@ -1,5 +1,5 @@
-import * as annotation from 'yummies/mobx';
-import { applyObservable } from 'yummies/mobx';
+import { parsePath } from 'history';
+import { actionBound, applyObservable, computedStruct } from 'yummies/mobx';
 import type { History, ParsedSearchString } from '../index.js';
 import type {
   IQueryParams,
@@ -33,8 +33,8 @@ export class QueryParams<TData = ParsedSearchString>
     this.builder = options.builder || buildSearchString;
 
     applyObservable(this, [
-      [annotation.computedStruct, 'data'],
-      [annotation.actionBound, 'set', 'update', 'delete'],
+      [computedStruct, 'data'],
+      [actionBound, 'set', 'update', 'delete'],
     ]);
   }
 
@@ -82,32 +82,19 @@ export class QueryParams<TData = ParsedSearchString>
       return path;
     }
 
-    const hashIndex = path.indexOf('#');
-    const queryIndex = path.indexOf('?');
-
-    if (queryIndex === -1 && hashIndex === -1) {
+    if (!path.includes('?') && !path.includes('#')) {
       return `${path}${this.toString(data)}`;
     }
 
     let cachedPath = this.createUrlPathCache;
 
     if (!cachedPath || cachedPath[0] !== path) {
-      const hash = hashIndex === -1 ? '' : path.slice(hashIndex);
-      const pathWithoutHash =
-        hashIndex === -1 ? path : path.slice(0, hashIndex);
-      const hasQuery =
-        queryIndex !== -1 && (hashIndex === -1 || queryIndex < hashIndex);
-
+      const { pathname = '', search, hash = '' } = parsePath(path);
       cachedPath = [
         path,
         hash,
-        hasQuery ? pathWithoutHash.slice(0, queryIndex) : pathWithoutHash,
-        hasQuery
-          ? (this.parser(pathWithoutHash.slice(queryIndex)) as Record<
-              string,
-              any
-            >)
-          : {},
+        pathname,
+        search ? (this.parser(search) as Record<string, any>) : {},
       ];
 
       if (this.parser === parseSearchString && !this.options.parseOptions) {

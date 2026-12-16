@@ -21,9 +21,25 @@ reaction(
   }
 )
 
-history.push()
+history.push("/items");
 ```
 
+## Duplicate pushes
+
+By default, `duplicates: 'keep'` adds an entry on every push. With `'skip'`,
+repeating the current URL and state preserves the next entry after `back()`.
+
+```ts
+const history = createMemoryHistory({
+  duplicates: 'skip',
+  initialEntries: ["/items", "/details"],
+});
+history.back();
+history.push("/items"); // skipped
+history.forward(); // returns to /details
+```
+
+See the [URL and state comparison rules](/core/BrowserHistory#duplicate-pushes).
 
 ## MobX modifications     
 

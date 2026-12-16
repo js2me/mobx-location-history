@@ -23,8 +23,31 @@ reaction(
   }
 );
 
-history.push();
+history.push("/items");
 ```
+
+## Duplicate pushes
+
+`duplicates` accepts `'keep'` (the default) or `'skip'`. With `'skip'`, a push that
+matches the current URL and state leaves the history entry, its key and any
+forward entries intact. Blockers and listeners do not run for a skipped push.
+
+```ts
+const history = createBrowserHistory({ duplicates: 'skip' });
+const state = { page: 1 };
+
+history.push("/items?sort=name#list", state);
+history.push({ search: "sort=name", hash: "list" }, state); // skipped
+history.push("?sort=name#list", { page: 1 }); // new state reference
+history.push("?sort=name#list"); // clears the state
+history.push("?sort=name#list", null); // skipped
+```
+
+The comparison uses the pathname, search and hash. A partial destination inherits
+the current pathname. Omitting the search or hash clears that part of the URL.
+Object state is compared by reference. An omitted state, `undefined` and `null`
+are equivalent. The option only affects `push`. You can still use `replace` to
+update the current entry or `back`, `forward` and `go` to move between entries.
 
 ## MobX modifications
 

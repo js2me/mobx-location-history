@@ -80,6 +80,24 @@ const memoryHistory = createMemoryHistory();   // tests and React Native
 
 All three factories return the same MobX-enhanced history interface.
 
+### Duplicate pushes
+
+All three factories keep repeated pushes by default (`duplicates: 'keep'`).
+Use `'skip'` to preserve the forward entry when a user goes back and selects the active tab again.
+
+```ts
+const history = createBrowserHistory({ duplicates: 'skip' });
+const state = { page: 1 };
+
+history.push("/items", state);
+history.push("/items", state);       // skipped
+history.push("/items", { page: 1 }); // new object, new entry
+```
+
+Only the current entry is compared. The pathname, search, hash and state must match.
+Objects are compared by reference. Omitting state is equivalent to passing `null`.
+Skipped pushes bypass blockers and listeners. Explicit `replace` calls still run.
+
 ### 🔎 Query Parameters
 
 Read, replace, merge and remove query parameters while keeping navigation under your control:

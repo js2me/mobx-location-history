@@ -1,6 +1,5 @@
 import { action } from 'mobx';
-import * as annotation from 'yummies/mobx';
-import { applyObservable } from 'yummies/mobx';
+import { applyObservable, computedStruct } from 'yummies/mobx';
 import type {
   DefinePresetByType,
   PresetValueFromObject,
@@ -32,7 +31,7 @@ export class QueryParam<T> {
     this.name = this.config.name;
 
     applyObservable(this, [
-      [annotation.computedStruct, 'rawValue', 'value'],
+      [computedStruct, 'rawValue', 'value'],
       [action, 'set'],
     ]);
   }
