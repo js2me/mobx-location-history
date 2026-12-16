@@ -12,7 +12,7 @@ import {
   parsePath,
   type Transition,
 } from 'history';
-import { extendObservable, runInAction, untracked } from 'mobx';
+import { action, extendObservable, untracked } from 'mobx';
 import { computedStruct, observableRef } from 'yummies/mobx';
 import type { AnyObject } from 'yummies/types';
 
@@ -51,12 +51,12 @@ const makeHistoryObservable = <THistory extends History>(
   originHistory: THistory,
   observableParams?: WithObservableHistoryParams<AnyObject>,
 ): ObservableHistory<THistory> => {
-  const initialLocation = originHistory.location;
-  const blockOrigin = originHistory.block;
+  let location = originHistory.location;
+  const { block: blockOrigin, push, replace } = originHistory;
   const history = extendObservable(
     originHistory,
     {
-      location: { ...initialLocation },
+      location: { ...location },
       action: originHistory.action,
       blockersCount: 0,
       lastBlockedTx: null as Transition | null,
@@ -64,8 +64,8 @@ const makeHistoryObservable = <THistory extends History>(
         return this.blockersCount > 0;
       },
       get locationUrl() {
-        const { pathname, search, hash } = this.location;
-        return `${pathname}${hash}${search}`;
+        const route = this.location;
+        return route.pathname + route.hash + route.search;
       },
     },
     {
@@ -77,71 +77,86 @@ const makeHistoryObservable = <THistory extends History>(
     },
   );
 
-  // Browsers clone state and MobX wraps it. Keep the caller's reference for
-  // the current entry, but only commit it when navigation actually succeeds.
-  let currentState = initialLocation.state;
-  let pendingState: unknown;
+  let pending: { keys: Set<string>; retry: VoidFunction } | undefined;
   if (observableParams?.duplicates === 'skip') {
-    const { push, replace } = history;
+    // Browsers clone state on push and POP. Associate the caller's object
+    // with its entry keys without keeping it alive for the life of the history.
+    const references = new WeakMap<object, Set<string>>();
+    // history@5 exposes falsy browser state as null.
+    const nativeHistory =
+      'index' in history ? null : (observableParams.window ?? window).history;
     const withStateReference =
       (navigate: History['push']): History['push'] =>
       (to, state = null) => {
+        let keys: Set<string> | undefined;
+        if (state && typeof state === 'object') {
+          keys = references.get(state) ?? new Set();
+          references.set(state, keys);
+        }
         if (
           navigate === push &&
-          untracked(() => {
-            const { location } = history;
-            const path = typeof to === 'string' ? parsePath(to) : to;
-            return (
-              (state === (currentState ?? null) || state === location.state) &&
-              createPath({ pathname: location.pathname, ...path }) ===
-                createPath(location)
-            );
-          })
+          (state === (location.state ?? nativeHistory?.state?.usr ?? null) ||
+            (keys &&
+              (keys.has(location.key) ||
+                state === untracked(() => history.location.state))))
         ) {
-          return;
+          const path = typeof to === 'string' ? parsePath(to) : to;
+          if (
+            createPath({ pathname: location.pathname, ...path }) ===
+            createPath(location)
+          ) {
+            return;
+          }
         }
-        pendingState = state;
-        try {
-          navigate(to, state);
-        } finally {
-          pendingState = undefined;
-        }
+
+        // A blocked transition may be retried after the original call returns.
+        const retry = () => {
+          if (keys) pending = { keys, retry };
+          try {
+            navigate(to, state);
+          } finally {
+            pending = undefined;
+          }
+        };
+        retry();
       };
     history.push = withStateReference(push);
     history.replace = withStateReference(replace);
   }
 
-  const unsubscribe = history.listen((update) => {
-    currentState = pendingState ?? update.location.state;
-    pendingState = undefined;
-    runInAction(() => {
+  const unsubscribe = history.listen(
+    action((update) => {
+      if (location.key !== update.location.key) {
+        pending?.keys.add(update.location.key);
+      }
+      pending = undefined;
+      location = update.location;
       history.action = update.action;
-      Object.assign(history.location, update.location);
+      Object.assign(history.location, location);
       observableParams?.listener?.(update);
-    });
-  });
+    }),
+  );
 
+  const setBlockedTransition = action((tx: Transition) => {
+    history.lastBlockedTx = tx;
+  });
+  const changeBlockerCount = action((delta: number) => {
+    history.blockersCount += delta;
+    if (!history.blockersCount) history.lastBlockedTx = null;
+  });
   return Object.assign(history, {
     destroy: unsubscribe,
     block: (blocker: Blocker) => {
-      runInAction(() => {
-        history.blockersCount++;
-      });
-      const unblockerOrigin = blockOrigin((tx) => {
-        pendingState = undefined;
-        runInAction(() => {
-          history.lastBlockedTx = tx;
-        });
+      changeBlockerCount(1);
+      const unblock = blockOrigin((tx) => {
+        if (pending) tx.retry = pending.retry;
+        pending = undefined;
+        setBlockedTransition(tx);
         blocker(tx);
       });
       return () => {
-        runInAction(() => {
-          history.blockersCount--;
-          if (history.blockersCount === 0) {
-            history.lastBlockedTx = null;
-          }
-        });
-        return unblockerOrigin();
+        changeBlockerCount(-1);
+        return unblock();
       };
     },
   });

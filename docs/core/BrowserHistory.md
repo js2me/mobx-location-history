@@ -43,8 +43,9 @@ history.push("?sort=name#list"); // clears the state
 history.push("?sort=name#list", null); // skipped
 ```
 
-The comparison uses the pathname, search and hash. A partial destination inherits
-the current pathname. Omitting the search or hash clears that part of the URL.
+The comparison uses the pathname, search and hash normalized by `createPath`.
+A partial destination inherits the current pathname. Omitting the search or
+hash clears that part of the URL. A bare `?` or `#` counts as an empty value.
 Object state is compared by reference. An omitted state, `undefined` and `null`
 are equivalent. The option only affects `push`. You can still use `replace` to
 update the current entry or `back`, `forward` and `go` to move between entries.
