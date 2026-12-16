@@ -12,7 +12,7 @@ import {
   parsePath,
   type Transition,
 } from 'history';
-import { action, extendObservable, untracked } from 'mobx';
+import { action, extendObservable, runInAction } from 'mobx';
 import { computedStruct, observableRef } from 'yummies/mobx';
 import type { AnyObject } from 'yummies/types';
 
@@ -85,6 +85,12 @@ const makeHistoryObservable = <THistory extends History>(
     // history@5 exposes falsy browser state as null.
     const nativeHistory =
       'index' in history ? null : (observableParams.window ?? window).history;
+    // Read the MobX proxy without subscribing a reaction that calls push.
+    const isCurrentState = action(
+      (state: unknown, keys?: Set<string>) =>
+        state === (location.state ?? nativeHistory?.state?.usr ?? null) ||
+        (keys && (keys.has(location.key) || state === history.location.state)),
+    );
     const withStateReference =
       (navigate: History['push']): History['push'] =>
       (to, state = null) => {
@@ -93,13 +99,7 @@ const makeHistoryObservable = <THistory extends History>(
           keys = references.get(state) ?? new Set();
           references.set(state, keys);
         }
-        if (
-          navigate === push &&
-          (state === (location.state ?? nativeHistory?.state?.usr ?? null) ||
-            (keys &&
-              (keys.has(location.key) ||
-                state === untracked(() => history.location.state))))
-        ) {
+        if (navigate === push && isCurrentState(state, keys)) {
           const path = typeof to === 'string' ? parsePath(to) : to;
           if (
             createPath({ pathname: location.pathname, ...path }) ===
@@ -109,9 +109,11 @@ const makeHistoryObservable = <THistory extends History>(
           }
         }
 
+        if (!keys) return navigate(to, state);
+
         // A blocked transition may be retried after the original call returns.
         const retry = () => {
-          if (keys) pending = { keys, retry };
+          pending = { keys, retry };
           try {
             navigate(to, state);
           } finally {
@@ -124,8 +126,8 @@ const makeHistoryObservable = <THistory extends History>(
     history.replace = withStateReference(replace);
   }
 
-  const unsubscribe = history.listen(
-    action((update) => {
+  const unsubscribe = history.listen((update) =>
+    runInAction(() => {
       if (location.key !== update.location.key) {
         pending?.keys.add(update.location.key);
       }
@@ -137,26 +139,27 @@ const makeHistoryObservable = <THistory extends History>(
     }),
   );
 
-  const setBlockedTransition = action((tx: Transition) => {
-    history.lastBlockedTx = tx;
-  });
-  const changeBlockerCount = action((delta: number) => {
-    history.blockersCount += delta;
-    if (!history.blockersCount) history.lastBlockedTx = null;
-  });
   return Object.assign(history, {
     destroy: unsubscribe,
     block: (blocker: Blocker) => {
-      changeBlockerCount(1);
-      const unblock = blockOrigin((tx) => {
+      runInAction(() => {
+        history.blockersCount++;
+      });
+      const unblockerOrigin = blockOrigin((tx) => {
         if (pending) tx.retry = pending.retry;
         pending = undefined;
-        setBlockedTransition(tx);
+        runInAction(() => {
+          history.lastBlockedTx = tx;
+        });
         blocker(tx);
       });
       return () => {
-        changeBlockerCount(-1);
-        return unblock();
+        runInAction(() => {
+          if (--history.blockersCount === 0) {
+            history.lastBlockedTx = null;
+          }
+        });
+        return unblockerOrigin();
       };
     },
   });
