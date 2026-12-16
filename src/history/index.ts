@@ -4,15 +4,16 @@ import {
   createBrowserHistory as createBrowserHistoryLib,
   createHashHistory as createHashHistoryLib,
   createMemoryHistory as createMemoryHistoryLib,
+  createPath,
   type HashHistoryOptions,
   type History,
   type Listener,
   type MemoryHistoryOptions,
+  parsePath,
   type Transition,
 } from 'history';
-import { runInAction } from 'mobx';
-import * as annotation from 'yummies/mobx';
-import { applyObservable } from 'yummies/mobx';
+import { action, extendObservable, runInAction } from 'mobx';
+import { computedStruct, observableRef } from 'yummies/mobx';
 import type { AnyObject } from 'yummies/types';
 
 export * from 'history';
@@ -42,62 +43,101 @@ export type ObservableHistory<THistory extends History = History> = THistory & {
 
 export type WithObservableHistoryParams<TParams extends AnyObject> = TParams & {
   listener?: Listener;
+  /** Set to `'skip'` to ignore pushes matching the current URL and state. Defaults to `'keep'`. */
+  duplicates?: 'keep' | 'skip';
 };
 
 const makeHistoryObservable = <THistory extends History>(
   originHistory: THistory,
   observableParams?: WithObservableHistoryParams<AnyObject>,
 ): ObservableHistory<THistory> => {
-  const location = { ...originHistory.location };
-  const action = originHistory.action;
-
-  const history = originHistory as unknown as ObservableHistory<THistory>;
-
-  // @ts-expect-error
-  delete history.location;
-  // @ts-expect-error
-  delete history.action;
-  // @ts-expect-error
-  history.location = { ...location };
-  // @ts-expect-error
-  history.action = action;
-
-  history.blockersCount = 0;
-  history.isBlocked = false;
-  history.lastBlockedTx = null;
-  history.locationUrl = '';
-
-  const blockOrigin = history.block;
-
-  Object.defineProperty(history, 'isBlocked', {
-    get: () => history.blockersCount > 0,
-  });
-
-  Object.defineProperty(history, 'locationUrl', {
-    get: () => {
-      const { pathname, search, hash } = history.location;
-      return `${pathname}${hash}${search}`;
+  let location = originHistory.location;
+  const { block: blockOrigin, push, replace } = originHistory;
+  const history = extendObservable(
+    originHistory,
+    {
+      location: { ...location },
+      action: originHistory.action,
+      blockersCount: 0,
+      lastBlockedTx: null as Transition | null,
+      get isBlocked() {
+        return this.blockersCount > 0;
+      },
+      get locationUrl() {
+        const route = this.location;
+        return route.pathname + route.hash + route.search;
+      },
     },
-  });
+    {
+      action: observableRef,
+      blockersCount: observableRef,
+      lastBlockedTx: observableRef,
+      isBlocked: computedStruct,
+      locationUrl: computedStruct,
+    },
+  );
 
-  applyObservable(history, [
-    [annotation.computedStruct, 'isBlocked', 'locationUrl'],
-    [annotation.observableDeep, 'location'],
-    [annotation.observableRef, 'action', 'blockersCount', 'lastBlockedTx'],
-  ]);
+  let pending: { keys: Set<string>; retry: VoidFunction } | undefined;
+  if (observableParams?.duplicates === 'skip') {
+    // Browsers clone state on push and POP. Associate the caller's object
+    // with its entry keys without keeping it alive for the life of the history.
+    const references = new WeakMap<object, Set<string>>();
+    // history@5 exposes falsy browser state as null.
+    const nativeHistory =
+      'index' in history ? null : (observableParams.window ?? window).history;
+    // Read the MobX proxy without subscribing a reaction that calls push.
+    const isCurrentState = action(
+      (state: unknown, keys?: Set<string>) =>
+        state === (location.state ?? nativeHistory?.state?.usr ?? null) ||
+        (keys && (keys.has(location.key) || state === history.location.state)),
+    );
+    const withStateReference =
+      (navigate: History['push']): History['push'] =>
+      (to, state = null) => {
+        let keys: Set<string> | undefined;
+        if (state && typeof state === 'object') {
+          keys = references.get(state) ?? new Set();
+          references.set(state, keys);
+        }
+        if (navigate === push && isCurrentState(state, keys)) {
+          const path = typeof to === 'string' ? parsePath(to) : to;
+          if (
+            createPath({ pathname: location.pathname, ...path }) ===
+            createPath(location)
+          ) {
+            return;
+          }
+        }
 
-  const unsubscribe = history.listen((update) => {
+        if (!keys) return navigate(to, state);
+
+        // A blocked transition may be retried after the original call returns.
+        const retry = () => {
+          pending = { keys, retry };
+          try {
+            navigate(to, state);
+          } finally {
+            pending = undefined;
+          }
+        };
+        retry();
+      };
+    history.push = withStateReference(push);
+    history.replace = withStateReference(replace);
+  }
+
+  const unsubscribe = history.listen((update) =>
     runInAction(() => {
-      // @ts-expect-error
-      history.action = update.action;
-      Object.assign(history.location, update.location);
-      /* istanbul ignore else -- history always supplies a hash field */
-      if ('hash' in update.location) {
-        history.location.hash = update.location.hash;
+      if (location.key !== update.location.key) {
+        pending?.keys.add(update.location.key);
       }
+      pending = undefined;
+      location = update.location;
+      history.action = update.action;
+      Object.assign(history.location, location);
       observableParams?.listener?.(update);
-    });
-  });
+    }),
+  );
 
   return Object.assign(history, {
     destroy: unsubscribe,
@@ -106,6 +146,8 @@ const makeHistoryObservable = <THistory extends History>(
         history.blockersCount++;
       });
       const unblockerOrigin = blockOrigin((tx) => {
+        if (pending) tx.retry = pending.retry;
+        pending = undefined;
         runInAction(() => {
           history.lastBlockedTx = tx;
         });
@@ -113,8 +155,7 @@ const makeHistoryObservable = <THistory extends History>(
       });
       return () => {
         runInAction(() => {
-          history.blockersCount--;
-          if (history.blockersCount === 0) {
+          if (--history.blockersCount === 0) {
             history.lastBlockedTx = null;
           }
         });

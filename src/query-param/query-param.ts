@@ -1,6 +1,5 @@
 import { action } from 'mobx';
-import * as annotation from 'yummies/mobx';
-import { applyObservable } from 'yummies/mobx';
+import { applyObservable, computedStruct } from 'yummies/mobx';
 import type {
   DefinePresetByType,
   PresetValueFromObject,
@@ -32,7 +31,7 @@ export class QueryParam<T> {
     this.name = this.config.name;
 
     applyObservable(this, [
-      [annotation.computedStruct, 'rawValue', 'value'],
+      [computedStruct, 'rawValue', 'value'],
       [action, 'set'],
     ]);
   }
@@ -112,11 +111,8 @@ export function createQueryParam<T>(
 export const createQueryParamFromPreset = <T>(
   config: QueryParamsFieldModelPresetConfig<DefinePresetByType<T>, T>,
 ): QueryParam<T> => {
-  const { serialize, deserialize } = queryParamPresets[config.preset]!;
-
   return new QueryParam<any>({
     ...config,
-    serialize,
-    deserialize,
+    ...queryParamPresets[config.preset],
   });
 };

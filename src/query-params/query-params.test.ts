@@ -240,6 +240,13 @@ describe('query params', () => {
     );
   });
 
+  it('keeps a query-only path relative when merging parameters', () => {
+    const qp = createQueryParams({ history: createMemoryHistory() });
+    expect(qp.createUrl({ page: 2 }, '?sort=name#list')).toBe(
+      '?sort=name&page=2#list',
+    );
+  });
+
   describe('delete', () => {
     it('should remove specified keys', () => {
       const history = mockHistory(createMemoryHistory());

@@ -23,9 +23,15 @@ reaction(
   }
 )
 
-history.push()
+history.push("/items");
 ```
 
+## Duplicate pushes
+
+Use `createHashHistory({ duplicates: 'skip' })` to skip pushes that match the
+current hash route and state. The default is `'keep'`. The same
+[URL and state comparison rules](/core/BrowserHistory#duplicate-pushes) apply
+to all three history types.
 
 ## MobX modifications     
 
