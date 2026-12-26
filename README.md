@@ -16,6 +16,8 @@
 
 🚀 MobX-powered [`history`](https://www.npmjs.com/package/history) with typed query parameter utilities 🚀
 
+[Make a one-time donation on Boosty](https://boosty.to/js2me/donate)
+
 ### [📖 Read the docs →](https://js2me.github.io/mobx-location-history/)
 
 ---
